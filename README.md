@@ -13,14 +13,13 @@
 # 1. 安装 Skill
 npx skills install xh-skills-pdf-insight
 
-# 2. 设置 API 凭证（二选一）
-#    方式 A：环境变量（推荐）
-export TEXTIN_APP_ID="你的 App ID"
-export TEXTIN_SECRET_CODE="你的 Secret Code"
+# 2. 设置 API 凭证（推荐：全局配置，所有项目共享）
+cat >> ~/.claude/.env << 'EOF'
+TEXTIN_APP_ID=你的 App ID
+TEXTIN_SECRET_CODE=你的 Secret Code
+EOF
 
-#    方式 B：在项目根目录创建 .env 文件
-cp ~/.claude/skills/xh-pdf-insight/.env.example .env
-# 编辑 .env 填入真实凭证
+#   也可使用环境变量或项目级 .env（Skill 会按 ~/.claude/.env → 环境变量 → .env 顺序查找）
 
 # 3. 在 Claude Code 中使用
 #    直接说："解析这个 PDF" 或 "/xh-pdf-insight report.pdf"

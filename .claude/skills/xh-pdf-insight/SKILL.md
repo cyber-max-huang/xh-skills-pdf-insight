@@ -29,12 +29,23 @@ Skip if already set up.
 
 ### 2. Verify credentials
 
-Check `TEXTIN_APP_ID` and `TEXTIN_SECRET_CODE` are set in the environment. If missing:
+Check for `TEXTIN_APP_ID` and `TEXTIN_SECRET_CODE` in this order:
+
+1. **Environment variables**: run `echo $TEXTIN_APP_ID` to test
+2. **Global config**: check if `~/.claude/.env` exists and run `grep TEXTIN_APP_ID ~/.claude/.env`
+3. **Project `.env`**: check the current directory
+
+If found in any of these sources, proceed. If not found anywhere:
 
 > ⚠️ TextIn API credentials not found.
 > 1. Visit https://www.textin.com/console/dashboard/setting
 > 2. Copy your App ID + Secret Code
-> 3. Export them or create a `.env` file — see `.env.example`
+> 3. Add them to `~/.claude/.env` (recommended, shared across projects):
+>    ```
+>    TEXTIN_APP_ID=your-app-id
+>    TEXTIN_SECRET_CODE=your-secret-code
+>    ```
+>    Or export them, or create a local `.env` from `.env.example`.
 >
 > Then try again.
 
@@ -42,16 +53,18 @@ Stop here if credentials are missing — do not proceed to parse.
 
 ### 3. Parse
 
-Determine the input source from `$ARGUMENTS` or by asking the user. Then run:
+Determine the input source from `$ARGUMENTS` or by asking the user. Always load credentials from `~/.claude/.env` if it exists before running the parse (the SDK needs them as environment variables):
 
 **Local file:**
 ```bash
+[ -f ~/.claude/.env ] && export $(grep -E '^TEXTIN_APP_ID=|^TEXTIN_SECRET_CODE=' ~/.claude/.env | xargs)
 source .venv/bin/activate
 python3 scripts/parse.py --file "$FILE" --output ./output/
 ```
 
 **URL:**
 ```bash
+[ -f ~/.claude/.env ] && export $(grep -E '^TEXTIN_APP_ID=|^TEXTIN_SECRET_CODE=' ~/.claude/.env | xargs)
 source .venv/bin/activate
 python3 scripts/parse.py --url "$URL" --output ./output/
 ```

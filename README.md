@@ -1,165 +1,233 @@
 # PDF Insight
 
-基于 [TextIn xParse](https://docs.textin.com/xparse/v1/quickstart) 异步 API 的 PDF 解析命令行工具。将 PDF 文件转为：
+> Claude Code Skill — 将 PDF 解析为干净 Markdown + 结构化 JSON，由 [TextIn xParse](https://docs.textin.com/xparse/v1/quickstart) 异步 API 驱动。
 
-- **Markdown**（LLM 友好，保留标题层级、表格、列表）  
-- **JSON**（完整结构化数据，包含元素坐标、类型、层级关系）
+在 Claude Code 中通过对话或 `/pdf-insight` 命令，将 PDF（以及 Word、PPT、Excel、图片、扫描件）转换为：
+
+- **Markdown** — 标题层级、表格、列表、行内格式、LaTeX 公式，直接喂给 LLM
+- **JSON** — 完整结构化数据：元素类型、坐标、目录树、表格结构、父子关系
 
 ## 快速开始
 
 ```bash
-# 1. 安装依赖
+# 1. 安装 Skill
+npx skills install xh-skills-pdf-insight
+
+# 2. 设置 API 凭证（二选一）
+#    方式 A：环境变量（推荐）
+export TEXTIN_APP_ID="你的 App ID"
+export TEXTIN_SECRET_CODE="你的 Secret Code"
+
+#    方式 B：在项目根目录创建 .env 文件
+cp ~/.claude/skills/pdf-insight/.env.example .env
+# 编辑 .env 填入真实凭证
+
+# 3. 在 Claude Code 中使用
+#    直接说："解析这个 PDF" 或 "/pdf-insight report.pdf"
+```
+
+> 📌 API 凭证获取：前往 [TextIn 工作台 → 账号设置 → 开发者信息](https://www.textin.com/console/dashboard/setting)。
+
+## 安装
+
+### 方式一：npx skills（推荐）
+
+```bash
+npx skills install xh-skills-pdf-insight
+```
+
+安装后，Skill 位于 `~/.claude/skills/pdf-insight/`，在**所有项目**中均可使用。
+
+### 方式二：手动安装
+
+```bash
+mkdir -p ~/.claude/skills/pdf-insight
+cp SKILL.md ~/.claude/skills/pdf-insight/
+cp -r scripts/ ~/.claude/skills/pdf-insight/
+cp requirements.txt .env.example ~/.claude/skills/pdf-insight/
+```
+
+### 方式三：项目级安装
+
+将仓库克隆到项目中，Skill 通过 `.claude/skills/pdf-insight/SKILL.md` 自动发现：
+
+```bash
+git clone https://github.com/xhuang68/xh-skills-pdf-insight.git
+cd xh-skills-pdf-insight
+# 在该项目目录内启动 Claude Code 即可使用
+```
+
+## 在 Claude Code 中使用
+
+### 自然语言触发
+
+Claude 识别到以下意图时会自动加载 Skill：
+
+> "帮我解析这份 PDF" · "提取这个文档的文字" · "把这个 PDF 转成 Markdown" · "这文件里面有什么内容" · "分析这份报告的结构" · "OCR 这份扫描件" · "提取 PDF 里的表格"
+
+### 斜杠命令
+
+```text
+/pdf-insight report.pdf
+/pdf-insight https://example.com/document.pdf
+/pdf-insight --engine mineru --parse-mode scan scanned.pdf
+```
+
+### Claude 会自动完成
+
+1. **环境准备**（首次使用） — 创建 Python 虚拟环境并安装依赖
+2. **凭证检查** — 若未配置 API 凭证会给出明确指引
+3. **解析执行** — 上传 PDF → 异步解析 → 下载结果
+4. **结果呈现** — 在对话中直接展示内容摘要和预览
+5. **后续建议** — 搜索、翻译、格式转换等
+
+解析过程中你不需要手动执行任何命令，Claude 会处理所有步骤。
+
+### 支持的参数
+
+在对话中提出需求，Claude 会映射到对应参数：
+
+| 需求 | 映射参数 |
+|------|----------|
+| 加密 PDF | `--password <密码>` |
+| 只要前几页 | `--page-range "1-5"` |
+| 扫描件/图片 PDF | `--engine mineru` 或 `--parse-mode scan` |
+| 中文为主的文档 | `--engine paddle_ocr` |
+| 复杂排版/图表 | `--parse-mode vlm` |
+| 大文件（>100页） | `--timeout 3600` |
+| 解析出错需要调试 | `--verbose` |
+
+## CLI 独立使用
+
+Skill 也可以脱离 Claude Code 作为命令行工具使用：
+
+```bash
+# 安装依赖
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 设置 API 凭证
-cp .env.example .env
-# 编辑 .env 填入你的真实凭证
-
-# 3. 解析！
+# 本地文件
 python3 scripts/parse.py --file document.pdf
-```
-
-API 凭证获取：前往 [TextIn 工作台 → 账号设置 → 开发者信息](https://www.textin.com/console/dashboard/setting)。
-
-## 用法
-
-```bash
-# 基本用法
-python3 scripts/parse.py --file report.pdf
 
 # 指定输出目录
 python3 scripts/parse.py -f document.pdf -o ./results/
 
-# 从 URL 下载后解析
+# 在线 URL
 python3 scripts/parse.py --url "https://example.com/report.pdf"
 
 # 加密 PDF
 python3 scripts/parse.py --file encrypted.pdf --password "your-password"
 
-# 只解析前 10 页
+# 指定页码范围
 python3 scripts/parse.py --file huge.pdf --page-range "1-10"
 
-# 使用 MinerU 引擎 + scan 模式（适合扫描件）
+# 切换引擎 + 模式
 python3 scripts/parse.py --file scanned.pdf --engine mineru --parse-mode scan
 
-# 调试模式（显示 SDK 内部 HTTP 日志）
+# 调试
 python3 scripts/parse.py -f doc.pdf -v
 ```
 
-## 参数说明
+### CLI 参数一览
 
-| 参数 | 简写 | 类型 | 默认值 | 说明 |
-|------|------|------|--------|------|
-| `--file` | `-f` | string | — | 本地文档路径（PDF、图片、Word 等） |
-| `--url` | `-u` | string | — | 在线文档 URL |
-| `--output` | `-o` | string | `./output` | 输出目录 |
-| `--password` | | string | — | 加密 PDF 的密码 |
-| `--parse-mode` | | string | `auto` | 解析模式：`auto` / `scan` / `parse` / `lite` / `vlm` |
-| `--engine` | | string | `textin` | 解析引擎：`textin` / `mineru` / `paddle_ocr` |
-| `--page-range` | | string | 全部 | 页码范围，如 `"1-5"` 或 `"1-2,4-6"` |
-| `--timeout` | | int | `1800` | 异步等待超时（秒） |
-| `--poll-interval` | | int | `5` | 状态轮询间隔（秒） |
-| `--verbose` | `-v` | flag | 关闭 | 显示调试信息和 SDK 日志 |
+| 参数 | 简写 | 默认值 | 说明 |
+|------|------|--------|------|
+| `--file` | `-f` | — | 本地文档路径（PDF/Word/PPT/Excel/图片） |
+| `--url` | `-u` | — | 在线文档 URL |
+| `--output` | `-o` | `./output` | 输出目录 |
+| `--password` | | — | 加密 PDF 的密码 |
+| `--parse-mode` | | `auto` | `auto` / `scan` / `parse` / `lite` / `vlm` |
+| `--engine` | | `textin` | `textin` / `mineru` / `paddle_ocr` |
+| `--page-range` | | 全部 | 页码范围，如 `"1-5"` 或 `"1-2,4-6"` |
+| `--timeout` | | `1800` | 异步等待超时（秒） |
+| `--poll-interval` | | `5` | 状态轮询间隔（秒） |
+| `--verbose` | `-v` | 关闭 | 调试输出 |
 
 `--file` 和 `--url` 必须二选一。
 
 ## 输出
 
-### 文件
+每次解析生成两个文件，存放在 `./output/` 目录下：
 
-| 文件 | 说明 |
+| 文件 | 内容 |
 |------|------|
-| `{stem}.md` | Markdown 全文。标题层级（H1-H6）、表格（GitHub 风格）、列表、加粗/斜体、行内公式（LaTeX） |
-| `{stem}.json` | 完整 API 返回。包含 elements、title_tree、metadata、table_structure、坐标等 |
+| `{stem}.md` | Markdown 全文。保留 H1-H6 标题层级、GitHub 风格表格、列表、加粗/斜体、LaTeX 行内公式 |
+| `{stem}.json` | 完整 API 响应。包含 elements 数组、title_tree、table_structure、metadata、坐标数据 |
 
-文件名为源文件名去除扩展名、空格转下划线、特殊字符安全化处理。例如 `关于举办...线上研修班.pdf.pdf` → `关于举办_...线上研修班.md`。
+文件名由源文件名自动生成（空格 → 下划线，特殊字符安全化）。例如 `关于举办...研修班.pdf` → `关于举办_...研修班.md`。
 
-### JSON 中包含的内容
+### JSON 结构摘要
 
-| 字段 | 说明 |
+| 字段 | 内容 |
 |------|------|
-| `elements[].type` | Title / NarrativeText / Table / Image / Header / Footer / … |
-| `elements[].text` | 元素文本 |
-| `elements[].page_number` | 所在页码 |
-| `elements[].coordinates` | 归一化四点坐标（左上→右上→右下→左下，[0,1] 范围） |
-| `elements[].metadata` | 父子关系（parent_id, children_ids）、跨页续接标记 |
-| `title_tree` | 文档目录树（层级、页码） |
-| `elements[].table_structure` | 表格 JSON 结构（行列数、每个单元格的 row_span/col_span） |
+| `elements[]` | 每个元素的 type、text、page_number、coordinates（四点归一化坐标）、metadata（父子关系） |
+| `title_tree` | 文档目录树，含层级与页码 |
+| `elements[].table_structure` | 表格单元格结构，含 row_span / col_span |
+| `markdown` | 全文 Markdown 字符串 |
 | `metadata` | 文件名、类型、总页数 |
 
-## 配置
+## 引擎与解析模式
 
-### 默认解析配置
+### 引擎
 
-以下能力开关在脚本中硬编码（经确认的最优配置）：
+| 引擎 | 特点 |
+|------|------|
+| `textin`（默认） | 综合最佳：公式识别、表格结构、多语言 |
+| `mineru` | 开源引擎，学术论文效果好 |
+| `paddle_ocr` | 中文/亚洲文字 OCR 能力强 |
 
-| 配置项 | 值 | 说明 |
-|--------|-----|------|
-| `include_hierarchy` | ✅ | 元素间父子关系 |
-| `include_table_structure` | ✅ | 表格行列/单元格结构 |
-| `title_tree` | ✅ | 文档目录树 |
-| `table_view` | `markdown` | 表格用 Markdown 格式 |
-| `parse_mode` | `auto` | 引擎自动选择解析方式 |
-| `force_engine` | `textin` | TextIn 自研引擎 |
-| `formula_level` | `1`（增强） | 公式识别增强 |
+### 解析模式
 
-### 自定义配置
+| 模式 | 适用场景 |
+|------|----------|
+| `auto`（默认） | 通用，引擎自动选择策略 |
+| `scan` | 扫描件、图片型 PDF |
+| `parse` | 带文本层的数字原生 PDF |
+| `lite` | 快速提取，输出简洁 |
+| `vlm` | 复杂排版、图表、混合内容 |
 
-通过 CLI 参数覆盖：`--parse-mode`, `--engine`, `--password`, `--page-range`。
+## 默认配置
 
-## 开发
+脚本已硬编码经确认的最优配置，无需手动调整：
 
-### 项目结构
+| 配置项 | 值 |
+|--------|-----|
+| `include_hierarchy` | ✅ 元素父子关系 |
+| `include_table_structure` | ✅ 表格行列/单元格结构 |
+| `title_tree` | ✅ 文档目录树 |
+| `table_view` | `markdown` |
+| `formula_level` | `1`（增强公式识别） |
+
+可通过 CLI 参数覆盖的有：`--engine`、`--parse-mode`、`--password`、`--page-range`。
+
+## 项目结构
 
 ```
-pdf-insight/
-├── README.md
-├── CLAUDE.md              # 项目内部参考
-├── requirements.txt
-├── .env.example           # 环境变量模板
-├── .gitignore
+xh-skills-pdf-insight/
+├── SKILL.md                          # Skill 入口（npm 发布版）
+├── package.json                      # npm 包清单
+├── README.md                         # 本文件
+├── CLAUDE.md                         # 开发参考
+├── requirements.txt                  # Python 依赖
+├── .env.example                      # 凭证模板
 ├── scripts/
-│   ├── __init__.py
-│   ├── parse.py           # CLI 主入口
-│   └── utils.py           # 工具函数
-└── tests/
-    ├── __init__.py
-    ├── test_utils.py       # 工具函数单元测试
-    └── test_parse.py       # 配置/校验单元测试
+│   ├── parse.py                      # CLI 主入口
+│   └── utils.py                      # 工具函数
+├── tests/
+│   ├── test_parse.py                 # parse 单元测试（74 tests）
+│   └── test_utils.py                 # utils 单元测试
+└── .claude/
+    └── skills/pdf-insight/SKILL.md   # 本地开发用 Skill
 ```
-
-### 运行测试
-
-```bash
-python3 -m pytest tests/ -v
-```
-
-### 架构
-
-```
-PDF 文件（本地 / URL）
-  │
-  ▼
-┌─────────────────────────────┐
-│  scripts/parse.py           │
-│  1. 读取或下载 PDF           │
-│  2. 上传 → TextIn xParse    │
-│     异步 API（create_job）   │
-│  3. 轮询状态（wait_job）     │
-│  4. 下载结果（result_url）   │
-│  5. 校验 & 保存 .md + .json  │
-└─────────────────────────────┘
-```
-
-全部走异步 API，避免 HTTP 超时。代码路径统一，不区分文件大小。
 
 ## 依赖
 
-- **[xparse-client](https://pypi.org/project/xparse-client/)** — TextIn 官方 Python SDK
-- **[httpx](https://www.python-httpx.org/)** — HTTP 客户端（下载 URL/结果）
-- **[python-dotenv](https://pypi.org/project/python-dotenv/)** — .env 文件读取
-- **[pytest](https://docs.pytest.org/)** — 测试框架（仅开发依赖）
+| 包 | 用途 |
+|----|------|
+| [xparse-client](https://pypi.org/project/xparse-client/) | TextIn 官方 Python SDK |
+| [httpx](https://www.python-httpx.org/) | HTTP 客户端（URL 下载/结果获取） |
+| [python-dotenv](https://pypi.org/project/python-dotenv/) | `.env` 文件读取 |
+| [pytest](https://docs.pytest.org/) | 测试框架（仅开发依赖） |
 
 ## 许可证
 

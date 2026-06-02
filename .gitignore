@@ -17,6 +17,9 @@ build/
 *.swp
 *.swo
 
+# Python 虚拟环境
+.venv/
+
 # 测试缓存
 .pytest_cache/
 

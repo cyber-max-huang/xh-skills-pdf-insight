@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.git/
+.gitignore
+CLAUDE.md
+tests/
+output/
+.env
+.DS_Store

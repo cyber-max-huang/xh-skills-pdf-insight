@@ -1,0 +1,32 @@
+{
+  "name": "xh-skills-pdf-insight",
+  "version": "1.0.0",
+  "description": "Parse PDF files to clean Markdown + structured JSON via TextIn xParse API — a Claude Code skill",
+  "author": "xhuang68",
+  "license": "MIT",
+  "homepage": "https://github.com/xhuang68/xh-skills-pdf-insight",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xhuang68/xh-skills-pdf-insight"
+  },
+  "keywords": [
+    "claude-code",
+    "claude-code-skill",
+    "agentskills",
+    "pdf",
+    "pdf-parser",
+    "markdown",
+    "textin",
+    "xparse",
+    "document-parsing",
+    "ocr"
+  ],
+  "files": [
+    "SKILL.md",
+    "scripts/__init__.py",
+    "scripts/parse.py",
+    "scripts/utils.py",
+    "requirements.txt",
+    ".env.example"
+  ]
+}

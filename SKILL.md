@@ -1,5 +1,5 @@
 ---
-name: pdf-insight
+name: xh-pdf-insight
 description: Parse PDF files to clean Markdown + structured JSON via TextIn xParse async API. Use when the user asks to extract text, convert PDF to Markdown, analyze a document, or asks "what's in this PDF/file?"
 when_to_use: |
   Trigger when the user: says "parse this PDF", "extract text from PDF", "convert PDF to markdown", "read this PDF", "what's in this file", "analyze this document", "OCR this PDF", "extract tables from PDF"; shares a .pdf file path; or asks about PDF content extraction. Also trigger for Word, PPT, Excel, and image files since the same API handles them.

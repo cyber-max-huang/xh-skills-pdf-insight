@@ -59,7 +59,7 @@ PDF 文件（本地路径 或 URL）
 |------|------|
 | `CLAUDE.md` | 本文件 |
 | `SKILL.md` | Claude Code Skill 入口（npm 发布版，使用 `${CLAUDE_SKILL_DIR}` 路径） |
-| `.claude/skills/pdf-insight/SKILL.md` | 本地开发用 Skill（使用项目相对路径） |
+| `.claude/skills/xh-pdf-insight/SKILL.md` | 本地开发用 Skill（使用项目相对路径） |
 | `package.json` | npm 包清单（`npx skills install` 用） |
 | `README.md` | 用户面向文档 |
 | `requirements.txt` | Python 依赖 |
@@ -71,18 +71,18 @@ PDF 文件（本地路径 或 URL）
 
 ## Claude Code Skill 架构
 
-本项目同时是一个 [Claude Code Skill](https://code.claude.com/docs/en/skills)，可通过 `/pdf-insight` 命令调用，或由 Claude 在与 PDF 相关的对话中自动加载。
+本项目同时是一个 [Claude Code Skill](https://code.claude.com/docs/en/skills)，可通过 `/xh-pdf-insight` 命令调用，或由 Claude 在与 PDF 相关的对话中自动加载。
 
 ### Skill 双文件策略
 
 | 文件 | `${CLAUDE_SKILL_DIR}` | 用途 |
 |------|----------------------|------|
-| `SKILL.md`（根） | 项目根 | npm 发布版本：`npx skills install` 安装到 `~/.claude/skills/pdf-insight/` 时使用 |
-| `.claude/skills/pdf-insight/SKILL.md` | `.claude/skills/pdf-insight/` | 本地开发：在本仓库内用 `/pdf-insight` 测试时使用 |
+| `SKILL.md`（根） | 项目根 | npm 发布版本：`npx skills install` 安装到 `~/.claude/skills/xh-pdf-insight/` 时使用 |
+| `.claude/skills/xh-pdf-insight/SKILL.md` | `.claude/skills/xh-pdf-insight/` | 本地开发：在本仓库内用 `/xh-pdf-insight` 测试时使用 |
 
 两个文件内容基本相同，仅路径引用方式不同：
 - 根 `SKILL.md`：使用 `${CLAUDE_SKILL_DIR}/scripts/parse.py`（适用于安装后的扁平目录结构）
-- `.claude/skills/pdf-insight/SKILL.md`：使用 `scripts/parse.py`（适用于项目根目录上下文）
+- `.claude/skills/xh-pdf-insight/SKILL.md`：使用 `scripts/parse.py`（适用于项目根目录上下文）
 
 ### 发布流程
 

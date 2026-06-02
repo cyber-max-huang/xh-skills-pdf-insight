@@ -2,7 +2,7 @@
 
 > Claude Code Skill — 将 PDF 解析为干净 Markdown + 结构化 JSON，由 [TextIn xParse](https://docs.textin.com/xparse/v1/quickstart) 异步 API 驱动。
 
-在 Claude Code 中通过对话或 `/pdf-insight` 命令，将 PDF（以及 Word、PPT、Excel、图片、扫描件）转换为：
+在 Claude Code 中通过对话或 `/xh-pdf-insight` 命令，将 PDF（以及 Word、PPT、Excel、图片、扫描件）转换为：
 
 - **Markdown** — 标题层级、表格、列表、行内格式、LaTeX 公式，直接喂给 LLM
 - **JSON** — 完整结构化数据：元素类型、坐标、目录树、表格结构、父子关系
@@ -19,11 +19,11 @@ export TEXTIN_APP_ID="你的 App ID"
 export TEXTIN_SECRET_CODE="你的 Secret Code"
 
 #    方式 B：在项目根目录创建 .env 文件
-cp ~/.claude/skills/pdf-insight/.env.example .env
+cp ~/.claude/skills/xh-pdf-insight/.env.example .env
 # 编辑 .env 填入真实凭证
 
 # 3. 在 Claude Code 中使用
-#    直接说："解析这个 PDF" 或 "/pdf-insight report.pdf"
+#    直接说："解析这个 PDF" 或 "/xh-pdf-insight report.pdf"
 ```
 
 > 📌 API 凭证获取：前往 [TextIn 工作台 → 账号设置 → 开发者信息](https://www.textin.com/console/dashboard/setting)。
@@ -36,20 +36,20 @@ cp ~/.claude/skills/pdf-insight/.env.example .env
 npx skills install xh-skills-pdf-insight
 ```
 
-安装后，Skill 位于 `~/.claude/skills/pdf-insight/`，在**所有项目**中均可使用。
+安装后，Skill 位于 `~/.claude/skills/xh-pdf-insight/`，在**所有项目**中均可使用。
 
 ### 方式二：手动安装
 
 ```bash
-mkdir -p ~/.claude/skills/pdf-insight
-cp SKILL.md ~/.claude/skills/pdf-insight/
-cp -r scripts/ ~/.claude/skills/pdf-insight/
-cp requirements.txt .env.example ~/.claude/skills/pdf-insight/
+mkdir -p ~/.claude/skills/xh-pdf-insight
+cp SKILL.md ~/.claude/skills/xh-pdf-insight/
+cp -r scripts/ ~/.claude/skills/xh-pdf-insight/
+cp requirements.txt .env.example ~/.claude/skills/xh-pdf-insight/
 ```
 
 ### 方式三：项目级安装
 
-将仓库克隆到项目中，Skill 通过 `.claude/skills/pdf-insight/SKILL.md` 自动发现：
+将仓库克隆到项目中，Skill 通过 `.claude/skills/xh-pdf-insight/SKILL.md` 自动发现：
 
 ```bash
 git clone https://github.com/xhuang68/xh-skills-pdf-insight.git
@@ -68,9 +68,9 @@ Claude 识别到以下意图时会自动加载 Skill：
 ### 斜杠命令
 
 ```text
-/pdf-insight report.pdf
-/pdf-insight https://example.com/document.pdf
-/pdf-insight --engine mineru --parse-mode scan scanned.pdf
+/xh-pdf-insight report.pdf
+/xh-pdf-insight https://example.com/document.pdf
+/xh-pdf-insight --engine mineru --parse-mode scan scanned.pdf
 ```
 
 ### Claude 会自动完成
@@ -217,7 +217,7 @@ xh-skills-pdf-insight/
 │   ├── test_parse.py                 # parse 单元测试（74 tests）
 │   └── test_utils.py                 # utils 单元测试
 └── .claude/
-    └── skills/pdf-insight/SKILL.md   # 本地开发用 Skill
+    └── skills/xh-pdf-insight/SKILL.md   # 本地开发用 Skill
 ```
 
 ## 依赖

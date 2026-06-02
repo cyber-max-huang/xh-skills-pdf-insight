@@ -1,0 +1,28 @@
+# 输出目录
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# 环境变量（含敏感信息）
+.env
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 测试缓存
+.pytest_cache/
+
+# macOS
+.DS_Store
+
+# PDF 测试文件
+test_pdfs/
+*.pdf

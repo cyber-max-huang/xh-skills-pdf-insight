@@ -26,6 +26,5 @@ build/
 # macOS
 .DS_Store
 
-# PDF 测试文件
-test_pdfs/
-*.pdf
+# 测试文件
+tests/

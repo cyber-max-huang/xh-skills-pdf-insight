@@ -16,13 +16,6 @@ export TEXTIN_SECRET_CODE="your-secret-code"
 python3 scripts/parse.py --file document.pdf
 ```
 
-## 测试
-
-```bash
-pip install -r requirements-dev.txt   # 含 pytest
-python3 -m pytest tests/ -v
-```
-
 ## 架构（单文件 + 批量，共享核心）
 
 **单文件模式** (`scripts/parse.py`)：
@@ -86,42 +79,33 @@ PDF 文件（本地路径 或 URL）
 | 文件 | 用途 |
 |------|------|
 | `CLAUDE.md` | 本文件 |
-| `SKILL.md` | Claude Code Skill 入口（npm 发布版，使用 `${CLAUDE_SKILL_DIR}` 路径） |
-| `.claude/skills/xh-pdf-insight/SKILL.md` | 本地开发用 Skill（使用项目相对路径） |
-| `package.json` | npm 包清单（`npx skills install` 用） |
+| `SKILL.md` | Claude Code Skill 入口，使用 `${CLAUDE_SKILL_DIR}` 路径 |
 | `README.md` | 用户面向文档 |
 | `requirements.txt` | Python 运行时依赖 |
-| `requirements-dev.txt` | 开发依赖（含 pytest，生产无需安装） |
 | `.env.example` | 环境变量模板 |
 | `scripts/parse.py` | 单文件解析 CLI + 核心解析函数 `parse_single_file` |
 | `scripts/batch.py` | 批量解析 CLI + 调度（扫描/并发/断点续跑/汇总） |
 | `scripts/utils.py` | 工具函数（扫描、校验、重试、日志、env 加载） |
-| `tests/test_parse.py` | parse 单元测试 |
-| `tests/test_batch.py` | batch 单元测试 |
-| `tests/test_utils.py` | utils 单元测试 |
 
 ## Claude Code Skill 架构
 
 本项目同时是一个 [Claude Code Skill](https://code.claude.com/docs/en/skills)，可通过 `/xh-pdf-insight` 命令调用，或由 Claude 在与 PDF 相关的对话中自动加载。
 
-### Skill 双文件策略
-
-| 文件 | `${CLAUDE_SKILL_DIR}` | 用途 |
-|------|----------------------|------|
-| `SKILL.md`（根） | 项目根 | npm 发布版本：`npx skills install` 安装到 `~/.claude/skills/xh-pdf-insight/` 时使用 |
-| `.claude/skills/xh-pdf-insight/SKILL.md` | `.claude/skills/xh-pdf-insight/` | 本地开发：在本仓库内用 `/xh-pdf-insight` 测试时使用 |
-
-两个文件内容基本相同，仅路径引用方式不同：
-- 根 `SKILL.md`：使用 `${CLAUDE_SKILL_DIR}/scripts/parse.py`、`${CLAUDE_SKILL_DIR}/scripts/batch.py`（适用于安装后的扁平目录结构）
-- `.claude/skills/xh-pdf-insight/SKILL.md`：使用 `scripts/parse.py`、`scripts/batch.py`（适用于项目根目录上下文）
-
-### 发布流程
+### 安装方式
 
 ```bash
-# 1. 更新版本号（package.json、SKILL.md 描述等）
-# 2. 发布到 npm
-npm publish
-
-# 3. 用户可通过以下方式安装
-npx skills install xh-skills-pdf-insight
+# 用户安装：git clone + skills add
+git clone https://github.com/cyber-max-huang/xh-skills-pdf-insight.git
+cd xh-skills-pdf-insight
+npx skills add .
 ```
+
+`npx skills add .` 从本地路径安装时，`skills` CLI 会拷贝整个项目目录（排除 `.git`/`__pycache__`/`__pypackages__`），安装到 `~/.claude/skills/xh-pdf-insight/`。
+
+### SKILL.md 路径说明
+
+根 `SKILL.md` 使用 `${CLAUDE_SKILL_DIR}/scripts/parse.py` 等路径。`${CLAUDE_SKILL_DIR}` 在安装后自动解析为 `~/.claude/skills/xh-pdf-insight/`（全局安装），因此 `scripts/`、`requirements.txt` 等辅助文件在安装目录内均可用。
+
+### 本地开发
+
+在本仓库根目录下启动 Claude Code 时，根 `SKILL.md` 直接被识别（`skills` CLI 发现根目录的 SKILL.md 并自动加载）。开发时建议在 `.claude/settings.local.json` 中配置权限，避免每次都需要手动批准。

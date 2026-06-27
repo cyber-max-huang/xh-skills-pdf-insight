@@ -1,3 +1,0 @@
-# 开发依赖（测试用，生产环境无需安装）
--r requirements.txt
-pytest>=8.0.0

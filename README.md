@@ -10,10 +10,14 @@
 ## 快速开始
 
 ```bash
-# 1. 安装 Skill
-npx skills install xh-skills-pdf-insight
+# 1. 克隆仓库
+git clone https://github.com/cyber-max-huang/xh-skills-pdf-insight.git
+cd xh-skills-pdf-insight
 
-# 2. 设置 API 凭证（推荐：全局配置，所有项目共享）
+# 2. 安装 Skill（将项目目录注册到 Claude Code）
+npx skills add .
+
+# 3. 设置 API 凭证（推荐：全局配置，所有项目共享）
 cat >> ~/.claude/.env << 'EOF'
 TEXTIN_APP_ID=你的 App ID
 TEXTIN_SECRET_CODE=你的 Secret Code
@@ -21,7 +25,7 @@ EOF
 
 #   也可使用环境变量或项目级 .env（Skill 会按 ~/.claude/.env → 环境变量 → .env 顺序查找）
 
-# 3. 在 Claude Code 中使用
+# 4. 在 Claude Code 中使用
 #    直接说："解析这个 PDF" 或 "/xh-pdf-insight report.pdf"
 ```
 
@@ -29,31 +33,31 @@ EOF
 
 ## 安装
 
-### 方式一：npx skills（推荐）
+### 方式一：git clone + skills add（推荐）
 
 ```bash
-npx skills install xh-skills-pdf-insight
+git clone https://github.com/cyber-max-huang/xh-skills-pdf-insight.git
+cd xh-skills-pdf-insight
+npx skills add .
 ```
 
 安装后，Skill 位于 `~/.claude/skills/xh-pdf-insight/`，在**所有项目**中均可使用。
 
-### 方式二：手动安装
+### 方式二：全局安装，clone 到固定目录
+
+```bash
+git clone https://github.com/cyber-max-huang/xh-skills-pdf-insight.git ~/.claude/skills/xh-pdf-insight
+```
+
+clone 后 Skill 已在正确位置，无需额外安装。但缺少 Python 虚拟环境等运行时文件——Skill 首次触发时会自动通过 `${CLAUDE_SKILL_DIR}` 路径创建。
+
+### 方式三：手动复制
 
 ```bash
 mkdir -p ~/.claude/skills/xh-pdf-insight
 cp SKILL.md ~/.claude/skills/xh-pdf-insight/
 cp -r scripts/ ~/.claude/skills/xh-pdf-insight/
 cp requirements.txt .env.example ~/.claude/skills/xh-pdf-insight/
-```
-
-### 方式三：项目级安装
-
-将仓库克隆到项目中，Skill 通过 `.claude/skills/xh-pdf-insight/SKILL.md` 自动发现：
-
-```bash
-git clone https://github.com/xhuang68/xh-skills-pdf-insight.git
-cd xh-skills-pdf-insight
-# 在该项目目录内启动 Claude Code 即可使用
 ```
 
 ## 在 Claude Code 中使用
@@ -286,23 +290,15 @@ batch_output/
 
 ```
 xh-skills-pdf-insight/
-├── SKILL.md                          # Skill 入口（npm 发布版）
-├── package.json                      # npm 包清单
+├── SKILL.md                          # Skill 入口
 ├── README.md                         # 本文件
 ├── CLAUDE.md                         # 开发参考
 ├── requirements.txt                  # Python 运行时依赖
-├── requirements-dev.txt              # 开发依赖（含 pytest）
 ├── .env.example                      # 凭证模板
 ├── scripts/
 │   ├── parse.py                      # 单文件解析 CLI + 核心解析函数
 │   ├── batch.py                      # 批量解析 CLI + 调度
 │   └── utils.py                      # 工具函数（扫描/重试/日志）
-├── tests/
-│   ├── test_parse.py                 # parse 单元测试
-│   ├── test_batch.py                 # batch 单元测试
-│   └── test_utils.py                 # utils 单元测试
-└── .claude/
-    └── skills/xh-pdf-insight/SKILL.md   # 本地开发用 Skill
 ```
 
 ## 依赖
@@ -314,12 +310,6 @@ xh-skills-pdf-insight/
 | [xparse-client](https://pypi.org/project/xparse-client/) | TextIn 官方 Python SDK |
 | [httpx](https://www.python-httpx.org/) | HTTP 客户端（URL 下载/结果获取） |
 | [python-dotenv](https://pypi.org/project/python-dotenv/) | `.env` 文件读取 |
-
-开发（`requirements-dev.txt`，生产无需安装）：
-
-| 包 | 用途 |
-|----|------|
-| [pytest](https://docs.pytest.org/) | 测试框架 |
 
 ## 许可证
 

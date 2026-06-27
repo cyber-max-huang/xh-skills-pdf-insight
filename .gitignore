@@ -20,11 +20,5 @@ build/
 # Python 虚拟环境
 .venv/
 
-# 测试缓存
-.pytest_cache/
-
 # macOS
 .DS_Store
-
-# 测试文件
-tests/

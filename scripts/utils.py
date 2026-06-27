@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -41,24 +42,51 @@ _UNSAFE_CHAR_MAP: dict[str, str] = {
 # 日志
 # ---------------------------------------------------------------------------
 
-def setup_logger(verbose: bool = False) -> logging.Logger:
+def setup_logger(
+    verbose: bool = False,
+    log_file: str | Path | None = None,
+) -> logging.Logger:
     """配置并返回项目 logger 实例。
 
-    日志仅输出到 stderr；非 verbose 模式下会抑制 SDK 内部 HTTP 日志。
+    日志默认输出到 stderr；``log_file`` 给定时同时写入文件。重复调用会
+    **更新**已有 handler 的级别（而非忽略），因此 verbose 切换能即时生效，
+    且不会叠加重复 handler。
+
+    Args:
+        verbose: 调试模式（DEBUG 级别）
+        log_file: 可选日志文件路径（追加写入，UTF-8）
     """
     logger = logging.getLogger("pdf-insight")
-    logger.setLevel(logging.DEBUG if verbose else logging.INFO)
+    level = logging.DEBUG if verbose else logging.INFO
+    logger.setLevel(level)
     logger.propagate = False  # 防止重复输出到 root logger
+
+    fmt = logging.Formatter(
+        "[%(asctime)s] %(levelname)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
 
     if not logger.handlers:
         handler = logging.StreamHandler(sys.stderr)
-        handler.setLevel(logging.DEBUG if verbose else logging.INFO)
-        fmt = logging.Formatter(
-            "[%(asctime)s] %(levelname)s: %(message)s",
-            datefmt="%H:%M:%S",
-        )
         handler.setFormatter(fmt)
         logger.addHandler(handler)
+
+    # 重复调用时更新级别（verbose 切换即时生效）
+    for h in logger.handlers:
+        h.setLevel(level)
+
+    # 可选：追加文件 handler（带标记，避免重复添加）
+    if log_file is not None:
+        already = any(getattr(h, "_pi_file_handler", False) for h in logger.handlers)
+        if not already:
+            log_path = Path(log_file)
+            if log_path.parent and not log_path.parent.exists():
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = logging.FileHandler(log_path, encoding="utf-8")
+            fh.setFormatter(fmt)
+            fh.setLevel(level)
+            fh._pi_file_handler = True  # type: ignore[attr-defined]
+            logger.addHandler(fh)
 
     return logger
 
@@ -66,11 +94,84 @@ def setup_logger(verbose: bool = False) -> logging.Logger:
 def suppress_sdk_logging() -> None:
     """抑制 xparse_client SDK 的内部 HTTP 请求日志。
 
-    应在 SDK 被导入后调用，遍历所有以 xparse_client 开头的 logger 并设为 WARNING 级别。
+    与调用时机无关地生效：先尝试导入 SDK（触发各模块的 ``getLogger``），
+    再把 ``xparse_client`` 父 logger 及其所有子 logger 设为 WARNING。
+    父 logger 级别会被 NOTSET 的子 logger 继承，因此即便某个子 logger
+    尚未显式创建也能被覆盖。幂等，无副作用；未安装 SDK 时静默跳过。
     """
-    for name in logging.root.manager.loggerDict:
+    try:
+        import xparse_client  # noqa: F401  触发模块级 getLogger
+    except ImportError:
+        pass
+    # 父 logger：NOTSET 的子 logger 会继承其有效级别
+    logging.getLogger("xparse_client").setLevel(logging.WARNING)
+    # 兜底：遍历已注册的子 logger（处理已显式设置过级别的）
+    for name in list(logging.root.manager.loggerDict):
         if name.startswith("xparse_client"):
             logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def load_env() -> None:
+    """显式加载项目根目录的 ``.env`` 到环境变量。
+
+    SDK 内部也会尝试加载，但显式调用一次更可靠、更易排查。
+    未安装 python-dotenv 或无 .env 文件时静默跳过。
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    # .env 位于项目根（scripts/ 的上一级）
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    load_dotenv(env_path)
+
+
+def retry_call(
+    func,
+    *,
+    retries: int = 3,
+    base_delay: float = 1.0,
+    max_delay: float = 30.0,
+    logger: logging.Logger | None = None,
+    what: str = "操作",
+    retry_on=None,
+):
+    """带指数退避的重试包装。
+
+    Args:
+        func: 无参可调用对象
+        retries: 失败后的最大重试次数（总尝试 = retries + 1）
+        base_delay: 首次重试前等待秒数
+        max_delay: 单次退避上限秒数
+        logger: 可选 logger，用于记录重试
+        what: 操作描述（用于日志）
+        retry_on: 可选谓词 ``callable[[BaseException], bool]``。给出时仅当
+            它对异常返回 ``True`` 才重试；返回 ``False`` 则立即抛出（用于
+            跳过 4xx 等不可重试错误）。未给出时重试所有异常。
+
+    Returns:
+        func 的返回值
+
+    Raises:
+        最后一次尝试仍失败时，或 ``retry_on`` 判定不可重试时，抛出原始异常
+    """
+    attempt = 0
+    while True:
+        try:
+            return func()
+        except Exception as e:
+            attempt += 1
+            if retry_on is not None and not retry_on(e):
+                raise
+            if attempt > retries:
+                raise
+            delay = min(max_delay, base_delay * (2 ** (attempt - 1)))
+            if logger is not None:
+                logger.warning(
+                    "%s失败（第 %d 次，将在 %d 次后放弃）：%s，%.1fs 后重试",
+                    what, attempt, retries, e, delay,
+                )
+            time.sleep(delay)
 
 # ---------------------------------------------------------------------------
 # 文件系统
@@ -80,6 +181,55 @@ def ensure_output_dir(path: Path) -> Path:
     """确保输出目录存在，不存在则自动创建（含父目录）。"""
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def find_files(directory: str | Path, *, recursive: bool = True) -> list[Path]:
+    """扫描目录下的已知文档文件，返回排序后的绝对路径列表。
+
+    自动跳过隐藏文件（以 `.` 开头）和 `__MACOSX` 等 macOS 垃圾目录。
+
+    Args:
+        directory: 要扫描的目录路径
+        recursive: 是否递归扫描子目录（默认 True）
+
+    Returns:
+        按文件名排序的绝对路径列表（仅普通文件）
+
+    Raises:
+        FileNotFoundError: 目录不存在
+        NotADirectoryError: 路径不是目录
+    """
+    base = Path(directory).expanduser().resolve()
+
+    if not base.exists():
+        raise FileNotFoundError(f"目录不存在: {base}")
+    if not base.is_dir():
+        raise NotADirectoryError(f"路径不是目录: {base}")
+
+    files: list[Path] = []
+
+    if recursive:
+        iterator = base.rglob("*")
+    else:
+        iterator = base.glob("*")
+
+    for entry in iterator:
+        # 跳过隐藏文件/目录 & macOS 垃圾
+        if any(part.startswith(".") or part.startswith("__MACOSX")
+               for part in entry.relative_to(base).parts):
+            continue
+
+        if not entry.is_file():
+            continue
+
+        # 检查扩展名是否在已知文档扩展名列表中
+        ext = entry.suffix.lower()
+        if ext in _KNOWN_DOC_EXTS:
+            files.append(entry.resolve())
+
+    # 按文件名排序（大小写不敏感）
+    files.sort(key=lambda p: p.name.lower())
+    return files
 
 
 def validate_file(file_path: str) -> Path:

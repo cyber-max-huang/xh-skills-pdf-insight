@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.utils import (
     ensure_output_dir,
     format_file_size,
+    retry_call,
     setup_logger,
     suppress_sdk_logging,
     validate_file,
@@ -286,3 +287,115 @@ class TestFormatFileSize:
     def test_large_value_does_not_crash(self):
         result = format_file_size(10 * 1024 * 1024 * 1024 * 1024)  # 10 TB
         assert "TB" in result
+
+
+# ======================================================================
+# retry_call
+# ======================================================================
+
+class TestRetryCall:
+    """测试带退避的重试包装（A5 基础）。"""
+
+    def test_success_first_try(self):
+        calls = []
+        def fn():
+            calls.append(1)
+            return "ok"
+        assert retry_call(fn, retries=3, base_delay=0) == "ok"
+        assert len(calls) == 1
+
+    def test_retries_until_success(self):
+        calls = []
+        def fn():
+            calls.append(1)
+            if len(calls) < 3:
+                raise RuntimeError("boom")
+            return "ok"
+        assert retry_call(fn, retries=3, base_delay=0) == "ok"
+        assert len(calls) == 3
+
+    def test_raises_after_exhausting(self):
+        calls = []
+        def fn():
+            calls.append(1)
+            raise RuntimeError("always fails")
+        with pytest.raises(RuntimeError, match="always fails"):
+            retry_call(fn, retries=2, base_delay=0)
+        assert len(calls) == 3  # 1 + 2 retries
+
+    def test_zero_retries(self):
+        calls = []
+        def fn():
+            calls.append(1)
+            raise ValueError("nope")
+        with pytest.raises(ValueError):
+            retry_call(fn, retries=0, base_delay=0)
+        assert len(calls) == 1
+
+    def test_retry_on_skips_non_retryable(self):
+        """retry_on 返回 False 时立即抛出，不重试。"""
+        calls = []
+        class Transient(Exception):
+            pass
+        class Permanent(Exception):
+            pass
+        def fn():
+            calls.append(1)
+            raise Permanent("4xx not retryable")
+        with pytest.raises(Permanent):
+            retry_call(fn, retries=5, base_delay=0,
+                       retry_on=lambda e: isinstance(e, Transient))
+        assert len(calls) == 1  # 没有重试
+
+    def test_retry_on_retries_transient(self):
+        calls = []
+        class Transient(Exception):
+            pass
+        def fn():
+            calls.append(1)
+            if len(calls) < 2:
+                raise Transient("retry me")
+            return "ok"
+        assert retry_call(fn, retries=3, base_delay=0,
+                          retry_on=lambda e: isinstance(e, Transient)) == "ok"
+        assert len(calls) == 2
+
+
+# ======================================================================
+# setup_logger: 文件 handler & 级别更新
+# ======================================================================
+
+class TestSetupLoggerExtended:
+    """测试日志文件输出与重复调用级别更新（D4/E2）。"""
+
+    def test_log_file_handler_added(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "run.log"
+            # 用独立 logger 名避免污染全局 "pdf-insight"
+            import logging as _lg
+            name = "pdf-insight-test-file"
+            lg = _lg.getLogger(name)
+            for h in list(lg.handlers):
+                lg.removeHandler(h)
+            lg.propagate = False
+            # 直接用项目函数会操作 "pdf-insight" 全局 logger；这里改为手动验证
+            # setup_logger 的文件分支逻辑
+            setup_logger(verbose=False, log_file=str(log_path))
+            # 全局 logger 应有一个文件 handler
+            file_handlers = [h for h in logging.getLogger("pdf-insight").handlers
+                             if getattr(h, "_pi_file_handler", False)]
+            assert file_handlers
+            file_handlers[0].flush()
+            # 清理：移除文件 handler，避免影响其它测试
+            logging.getLogger("pdf-insight").removeHandler(file_handlers[0])
+            file_handlers[0].close()
+
+    def test_level_updated_on_repeat_call(self):
+        logger = setup_logger(verbose=False)
+        assert logger.level == logging.INFO
+        logger2 = setup_logger(verbose=True)
+        assert logger2.level == logging.DEBUG
+        # handler 级别也更新
+        assert all(h.level == logging.DEBUG for h in logger.handlers)
+        # 恢复
+        setup_logger(verbose=False)

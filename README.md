@@ -62,15 +62,22 @@ cd xh-skills-pdf-insight
 
 Claude 识别到以下意图时会自动加载 Skill：
 
-> "帮我解析这份 PDF" · "提取这个文档的文字" · "把这个 PDF 转成 Markdown" · "这文件里面有什么内容" · "分析这份报告的结构" · "OCR 这份扫描件" · "提取 PDF 里的表格"
+> "帮我解析这份 PDF" · "提取这个文档的文字" · "把这个 PDF 转成 Markdown" · "这文件里面有什么内容" · "分析这份报告的结构" · "OCR 这份扫描件" · "提取 PDF 里的表格" · "把这个目录下的 PDF 全解析了" · "批量解析这些文档"
 
 ### 斜杠命令
 
 ```text
+# 单文件
 /xh-pdf-insight report.pdf
 /xh-pdf-insight https://example.com/document.pdf
 /xh-pdf-insight --engine mineru --parse-mode scan scanned.pdf
+
+# 批量（传入目录 → 递归扫描，并发解析，输出 summary.json 汇总）
+/xh-pdf-insight ./pdfs/
+/xh-pdf-insight ./pdfs/ --flat --skip-existing
 ```
+
+传入目录时自动走批量模式（`batch.py`）；传入单文件或 URL 走单文件模式（`parse.py`）。
 
 ### Claude 会自动完成
 
@@ -95,6 +102,11 @@ Claude 识别到以下意图时会自动加载 Skill：
 | 复杂排版/图表 | `--parse-mode vlm` |
 | 大文件（>100页） | `--timeout 3600` |
 | 解析出错需要调试 | `--verbose` |
+| 批量解析整个目录 | 传目录路径 → 自动走 `batch.py` |
+| 中断后续跑/跳过已解析 | `--skip-existing`（批量） |
+| 先预览要处理哪些文件 | `--dry-run`（批量） |
+| 输出不分文件子目录 | `--flat`（批量） |
+| 批量日志写文件 | `--log-file ./run.log`（批量） |
 
 ## CLI 独立使用
 
@@ -143,6 +155,77 @@ python3 scripts/parse.py -f doc.pdf -v
 | `--verbose` | `-v` | 关闭 | 调试输出 |
 
 `--file` 和 `--url` 必须二选一。
+
+### 批量解析
+
+递归扫描目录，解析其中所有文档文件（PDF/Word/PPT/Excel/图片），默认 2 并发，生成 `summary.json` 汇总：
+
+```bash
+# 递归扫描目录（默认 2 并发，TextIn 并发上限）
+python3 scripts/batch.py --dir ./pdfs/
+
+# 串行
+python3 scripts/batch.py --dir ./docs/ -o ./results/ --workers 1
+
+# 扁平输出（不分文件子目录）
+python3 scripts/batch.py --dir ./pdfs/ --flat
+
+# 断点续跑：跳过已成功解析的文件（崩溃/中断后接着跑，不重复消耗配额）
+python3 scripts/batch.py --dir ./pdfs/ --skip-existing
+
+# 只预览将处理哪些文件，不调用 API
+python3 scripts/batch.py --dir ./pdfs/ --dry-run
+
+# 遇错即停 + 失败重试 3 次 + 日志写文件
+python3 scripts/batch.py --dir ./pdfs/ --stop-on-error --retries 3 --log-file ./run.log
+
+# 共享解析参数
+python3 scripts/batch.py --dir ./scanned/ --engine mineru --parse-mode scan
+```
+
+> **并发上限**：TextIn xParse 异步任务并发上限为 **2**。`--workers` 默认 2（满并发），超过 2 会被自动 clamp 到 2 并告警，避免触发限流（429）。
+
+#### 批量参数一览
+
+| 参数 | 简写 | 默认值 | 说明 |
+|------|------|--------|------|
+| `--dir` | `-d` | **必填** | 要扫描的目录（递归） |
+| `--output` | `-o` | `./batch_output` | 输出根目录 |
+| `--workers` | `-w` | `2` | 并发 worker 数（上限 2） |
+| `--retries` | | `2` | 单文件解析失败的整体重试次数 |
+| `--flat` | | 关闭 | 扁平输出，所有文件直接输出到 output 目录 |
+| `--stop-on-error` | | 关闭 | 遇到第一个失败立即中断 |
+| `--skip-existing` | | 关闭 | 断点续跑：跳过已成功解析的文件 |
+| `--dry-run` | | 关闭 | 只预览将处理的文件，不调用 API |
+| `--password` | | — | 加密 PDF 的密码（所有文件共用） |
+| `--parse-mode` | | `auto` | `auto` / `scan` / `parse` / `lite` / `vlm` |
+| `--engine` | | `textin` | `textin` / `mineru` / `paddle_ocr` |
+| `--page-range` | | 全部 | 页码范围，所有文件共用 |
+| `--timeout` | | `1800` | 单文件异步等待超时（秒） |
+| `--poll-interval` | | `5` | 状态轮询间隔（秒） |
+| `--verbose` | `-v` | 关闭 | 调试输出 |
+| `--log-file` | | — | 额外把日志写入指定文件（UTF-8，追加） |
+
+#### 大批量健壮性
+
+- **断点续跑** (`--skip-existing`)：依据 `summary.json` + 输出文件判断已成功解析的文件并跳过，多次运行幂等。崩溃/中断后可接着跑，不重复消耗 API 配额。
+- **增量汇总**：`summary.json` 每完成一个文件就**原子写入**一次（写临时文件再 rename），中途被杀也不丢已完成结果。
+- **Ctrl-C 优雅退出**：中断时取消未开始的任务、保存已完成结果并以退出码 **130** 立即退出。被中断的在跑任务可用 `--skip-existing` 续跑补回。
+- **失败重试** (`--retries`，默认 2)：单文件解析失败后整体重试，覆盖瞬时网络抖动、限流。下载/轮询仅重试网络错误与 429/5xx，4xx 立即失败。
+- **stem 去重**：不同源文件清理后若产生相同 stem，自动追加 `_2`/`_3`，杜绝静默覆盖。
+
+#### 批量输出结构
+
+```
+batch_output/
+├── summary.json            ← 批处理汇总（成功/失败列表、耗时等）
+├── report/
+│   ├── report.md
+│   └── report.json
+└── ...
+```
+
+使用 `--flat` 时，所有 `.md` 和 `.json` 直接输出到 `batch_output/` 下。
 
 ## 输出
 
@@ -207,13 +290,16 @@ xh-skills-pdf-insight/
 ├── package.json                      # npm 包清单
 ├── README.md                         # 本文件
 ├── CLAUDE.md                         # 开发参考
-├── requirements.txt                  # Python 依赖
+├── requirements.txt                  # Python 运行时依赖
+├── requirements-dev.txt              # 开发依赖（含 pytest）
 ├── .env.example                      # 凭证模板
 ├── scripts/
-│   ├── parse.py                      # CLI 主入口
-│   └── utils.py                      # 工具函数
+│   ├── parse.py                      # 单文件解析 CLI + 核心解析函数
+│   ├── batch.py                      # 批量解析 CLI + 调度
+│   └── utils.py                      # 工具函数（扫描/重试/日志）
 ├── tests/
-│   ├── test_parse.py                 # parse 单元测试（74 tests）
+│   ├── test_parse.py                 # parse 单元测试
+│   ├── test_batch.py                 # batch 单元测试
 │   └── test_utils.py                 # utils 单元测试
 └── .claude/
     └── skills/xh-pdf-insight/SKILL.md   # 本地开发用 Skill
@@ -221,12 +307,19 @@ xh-skills-pdf-insight/
 
 ## 依赖
 
+运行时（`requirements.txt`）：
+
 | 包 | 用途 |
 |----|------|
 | [xparse-client](https://pypi.org/project/xparse-client/) | TextIn 官方 Python SDK |
 | [httpx](https://www.python-httpx.org/) | HTTP 客户端（URL 下载/结果获取） |
 | [python-dotenv](https://pypi.org/project/python-dotenv/) | `.env` 文件读取 |
-| [pytest](https://docs.pytest.org/) | 测试框架（仅开发依赖） |
+
+开发（`requirements-dev.txt`，生产无需安装）：
+
+| 包 | 用途 |
+|----|------|
+| [pytest](https://docs.pytest.org/) | 测试框架 |
 
 ## 许可证
 

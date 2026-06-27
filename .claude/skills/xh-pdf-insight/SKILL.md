@@ -1,9 +1,9 @@
 ---
 name: xh-pdf-insight
-description: Parse PDF files to clean Markdown + structured JSON via TextIn xParse async API. Use when the user asks to extract text, convert PDF to Markdown, analyze a document, or asks "what's in this PDF/file?"
+description: Parse PDF files to clean Markdown + structured JSON via TextIn xParse async API. Use when the user asks to extract text, convert PDF to Markdown, analyze a document, or asks "what's in this PDF/file?" Also handles batch parsing of a directory. Single file or URL → parse.py; directory → batch.py (recursive scan, concurrency, resume, summary.json).
 when_to_use: |
-  Trigger when the user: says "parse this PDF", "extract text from PDF", "convert PDF to markdown", "read this PDF", "what's in this file", "analyze this document", "OCR this PDF", "extract tables from PDF"; shares a .pdf file path; or asks about PDF content extraction. Also trigger for Word, PPT, Excel, and image files since the same API handles them.
-argument-hint: [file-path-or-url]
+  Trigger when the user: says "parse this PDF", "extract text from PDF", "convert PDF to markdown", "read this PDF", "what's in this file", "analyze this document", "OCR this PDF", "extract tables from PDF"; shares a .pdf file path; or asks about PDF content extraction. Also trigger for Word, PPT, Excel, and image files since the same API handles them. Trigger batch mode when the user shares a directory path or says "parse all PDFs in this folder", "批量解析", "批量处理这些文档".
+argument-hint: [file-path-or-url-or-dir]
 allowed-tools: Bash(python3 *) Bash(pip *) Bash(source *) Bash(.venv/bin/python3 *) Bash(.venv/bin/pip *) Read
 ---
 
@@ -13,11 +13,13 @@ ultrathink
 
 Parse PDFs (local or URL) into **Markdown** (headings, tables, lists, formulas) + **JSON** (elements, coordinates, title tree, table structures). Also handles Word, PPT, Excel, images, and scanned documents via [TextIn xParse](https://docs.textin.com/xparse/v1/quickstart).
 
+**Two modes**: a single file or URL → `parse.py`; a **directory** → `batch.py` (recursive scan, concurrency capped at 2 = the TextIn async limit, resume via `--skip-existing`, atomic `summary.json`, Ctrl-C graceful exit).
+
 ## Instructions
 
 ### 1. One-time setup
 
-If `.venv` does not exist in the project root or `xparse_client` is not importable:
+If `.venv` does not exist or `xparse_client` is not importable:
 
 ```bash
 python3 -m venv .venv
@@ -53,7 +55,12 @@ Stop here if credentials are missing — do not proceed to parse.
 
 ### 3. Parse
 
-Determine the input source from `$ARGUMENTS` or by asking the user. Always load credentials from `~/.claude/.env` if it exists before running the parse (the SDK needs them as environment variables):
+Determine the input source from `$ARGUMENTS` or by asking the user. Always load credentials from `~/.claude/.env` if it exists before running the parse (the SDK needs them as environment variables).
+
+**Choose the mode by the input:**
+- A single **file** path or a **URL** → `parse.py` (single-file mode)
+- A **directory** path → `batch.py` (batch mode: recursive scan, concurrency, `summary.json`)
+- **Multiple separate files** (not in one directory): run `parse.py` once per file, or collect them into a directory and use `batch.py`.
 
 **Local file:**
 ```bash
@@ -69,6 +76,15 @@ source .venv/bin/activate
 python3 scripts/parse.py --url "$URL" --output ./output/
 ```
 
+**Directory (batch):**
+```bash
+[ -f ~/.claude/.env ] && export $(grep -E '^TEXTIN_APP_ID=|^TEXTIN_SECRET_CODE=' ~/.claude/.env | xargs)
+source .venv/bin/activate
+python3 scripts/batch.py --dir "$DIR" --output ./batch_output/
+```
+
+For large batches, prefer `--skip-existing` (resume after interruption) and optionally `--log-file ./run.log`. Use `--dry-run` first to preview the discovered files without calling the API.
+
 **When to add flags** (only when the user asks or the situation demands):
 
 | Flag | When |
@@ -81,6 +97,10 @@ python3 scripts/parse.py --url "$URL" --output ./output/
 | `--parse-mode vlm` | Complex layouts, charts, mixed content |
 | `--verbose` | Debugging a failed parse |
 | `--timeout <seconds>` | Large documents (>100 pages) |
+| `--flat` (batch only) | Output all files directly under output dir, no per-file subdirs |
+| `--skip-existing` (batch only) | Resume: skip files already parsed successfully |
+| `--dry-run` (batch only) | Preview discovered files without calling the API |
+| `--log-file <path>` (batch only) | Also write logs to a file (UTF-8, append) |
 
 ### 4. Handle errors
 
@@ -92,13 +112,15 @@ If the parse command exits non-zero or prints errors:
 | `余额不足` / `InsufficientBalance` | Tell user to top up at TextIn console. |
 | `文件过大` / `FileSizeError` | Suggest splitting the PDF or using a smaller file. |
 | `等待超时` / `RequestTimeoutError` | Suggest retrying with `--timeout 3600` or simplifying the document. |
+| `partial_completed` / `stopped` | Non-fatal terminal state — results are still downloaded. Relay the warning, output is usable. |
+| Transient network / 429 / 5xx | Already retried automatically with backoff. If it persists, suggest `--retries` (batch) or retrying later. |
 | Any other error | Relay the exact error message. Suggest `--verbose` for debugging. |
 
 If the command succeeds but output is empty or missing `markdown`/`elements`, warn the user the document might be empty or unparseable.
 
 ### 5. Present results
 
-Read `output/{stem}.md` and present a summary:
+**Single file:** Read `output/{stem}.md` and present a summary:
 
 ```
 ## 📄 {filename}
@@ -112,6 +134,20 @@ Read `output/{stem}.md` and present a summary:
 ```
 
 For large outputs, show a preview and offer to read more, search, or analyze specific sections.
+
+**Batch:** The CLI already prints a完成汇总 (总数/成功/失败/跳过/总耗时, plus per-file ✓/✗ lines) — relay that. For details, read `batch_output/summary.json`:
+
+```
+## 📁 {input_dir} — 批量解析完成
+
+- **总数**: {total} · 成功: {success} · 失败: {failed} · 跳过: {skipped}
+- **运行时间**: {started_at} → {updated_at}
+- **输出目录**: `batch_output/`（含 `summary.json` + 每文件子目录）
+```
+
+`summary.json` top-level fields: `total`, `success`, `failed`, `skipped`, `results[]`, plus meta `started_at`/`updated_at`/`input_dir`/`config`. Each `results[]` entry has `status` (`success`/`failed`/`skipped`), `filename`, `stem`, `md_path`, `json_path`, `pages`, `elements`, `elapsed`; failed entries carry `error`.
+
+List any failed files (filter `results[]` for `status == "failed"`, show `filename` + `error`) and suggest re-running with `--skip-existing` to retry just those.
 
 ### 6. Follow-up
 
@@ -137,4 +173,4 @@ Suggest only if relevant:
 | `mineru` | Academic papers, open-source |
 | `paddle_ocr` | Chinese/Asian OCR |
 
-Source: `scripts/parse.py` (main), `scripts/utils.py` (utilities), `README.md` (docs).
+Source: `scripts/parse.py` (single-file), `scripts/batch.py` (batch), `scripts/utils.py` (utilities).

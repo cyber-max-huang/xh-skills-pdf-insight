@@ -29,6 +29,8 @@ if str(_SCRIPT_DIR.parent) not in sys.path:
 from scripts.utils import (
     ensure_output_dir,
     format_file_size,
+    load_env,
+    retry_call,
     setup_logger,
     suppress_sdk_logging,
     validate_file,
@@ -49,6 +51,29 @@ _DEFAULT_CAPABILITIES: dict = {
 _DEFAULT_ENGINE = "textin"
 _DEFAULT_PARSE_MODE = "auto"
 _DEFAULT_FORMULA_LEVEL = 1
+
+
+# ---------------------------------------------------------------------------
+# 可重试判定
+# ---------------------------------------------------------------------------
+
+def _is_transient_http(exc: BaseException) -> bool:
+    """HTTP 下载错误是否值得重试：网络错误 + 429/5xx 重试，其余 4xx 不重试。"""
+    import httpx
+    if isinstance(exc, httpx.RequestError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in (429, 500, 502, 503, 504)
+    return False
+
+
+def _is_transient_api(exc: BaseException) -> bool:
+    """SDK API 错误是否值得重试：限流/5xx/无状态码（网络类）重试，4xx 不重试。"""
+    from xparse_client.exceptions import APIError
+    if isinstance(exc, APIError):
+        sc = getattr(exc, "status_code", None)
+        return sc is None or sc in (429, 500, 502, 503, 504)
+    return True  # 非 APIError（如网络异常）默认重试
 
 
 # ---------------------------------------------------------------------------
@@ -165,11 +190,16 @@ def _download_url(url: str, logger) -> tuple[bytes, str]:
     import httpx
 
     logger.info("正在下载: %s", url)
-    try:
+
+    def _do_download() -> bytes:
         with httpx.Client(timeout=300, follow_redirects=True) as client:
             resp = client.get(url)
             resp.raise_for_status()
-        data = resp.content
+        return resp.content
+
+    try:
+        data = retry_call(_do_download, retries=3, base_delay=2.0, retry_on=_is_transient_http,
+                          logger=logger, what="下载文档")
     except httpx.HTTPStatusError as e:
         raise RuntimeError(f"HTTP {e.response.status_code}: 下载失败") from e
     except httpx.RequestError as e:
@@ -232,29 +262,58 @@ def _create_job(client, file_data: bytes, filename: str, config, logger):
 
 
 def _wait_for_job(client, job_id: str, timeout: int, poll_interval: int, logger):
-    """轮询等待异步任务完成，返回 JobStatusResponse。失败返回 None。"""
-    from xparse_client.exceptions import APIError, RequestTimeoutError
+    """轮询等待异步任务到达终态，返回 JobStatusResponse。失败返回 None。
+
+    不直接使用 SDK 的 ``client.parse.wait_job``：它只认 ``status == "completed"``
+    为完成，对 ``partial_completed`` / ``stopped`` / ``deleted`` 等其它终态会
+    一直轮询直到超时。这里改为自行轮询 ``get_job``，遇到任意终态即返回，
+    其中 ``failed`` 视为失败，其余只要有 ``result_url`` 即视为可下载。
+    """
+    from xparse_client.exceptions import APIError
+
+    # 所有终态（与 SDK JobStatusResponse._TERMINAL_STATUSES 保持一致）
+    terminal = {"completed", "partial_completed", "stopped", "failed", "deleted"}
 
     logger.info("等待解析完成（超时: %ds，轮询间隔: %ds）...", timeout, poll_interval)
     t_start = time.monotonic()
-    try:
-        status = client.parse.wait_job(
-            job_id=job_id,
-            timeout=timeout,
-            poll_interval=poll_interval,
-        )
-    except RequestTimeoutError:
-        logger.error("等待超时（%ds），任务 %s 可能仍在处理中", timeout, job_id)
-        return None
-    except APIError as e:
-        logger.error("解析任务失败: %s", e)
-        return None
+
+    status = None
+    while True:
+        # get_job 本身 SDK 已对 5xx/429 做了重试；这里再包一层防止偶发轮询抖动
+        try:
+            status = retry_call(
+                lambda: client.parse.get_job(job_id=job_id),
+                retries=2, base_delay=2.0, retry_on=_is_transient_api,
+                logger=logger, what="查询任务状态",
+            )
+        except APIError as e:
+            logger.error("查询任务状态失败: %s", e)
+            return None
+
+        if status.status in terminal:
+            break
+
+        if time.monotonic() - t_start > timeout:
+            logger.error("等待超时（%ds），任务 %s 可能仍在处理中（最后状态: %s）",
+                         timeout, job_id, status.status)
+            return None
+
+        time.sleep(poll_interval)
 
     elapsed = time.monotonic() - t_start
+
+    if status.status == "failed":
+        logger.error("解析任务失败（状态: failed）: %s",
+                     getattr(status, "error_message", None) or "无错误信息")
+        return None
+
+    if status.status != "completed":
+        logger.warning("任务终态为 %s（非 completed），仍尝试下载结果", status.status)
+
     logger.info("解析完成，耗时 %.1fs，状态: %s", elapsed, status.status)
 
     if not status.result_url:
-        logger.error("任务完成但未返回 result_url")
+        logger.error("任务终态 %s 但未返回 result_url", status.status)
         return None
 
     return status
@@ -269,11 +328,16 @@ def _download_result(result_url: str, logger) -> dict:
     import httpx
 
     logger.info("正在下载解析结果...")
-    try:
+
+    def _do_fetch() -> dict:
         with httpx.Client(timeout=120, follow_redirects=True) as client:
             resp = client.get(result_url)
             resp.raise_for_status()
-        data = resp.json()
+        return resp.json()
+
+    try:
+        data = retry_call(_do_fetch, retries=3, base_delay=2.0, retry_on=_is_transient_http,
+                          logger=logger, what="下载解析结果")
     except httpx.HTTPStatusError as e:
         raise RuntimeError(f"HTTP {e.response.status_code}: 下载结果失败") from e
     except httpx.RequestError as e:
@@ -351,12 +415,96 @@ def _print_summary(raw: dict, filename: str, md_path: Path, json_path: Path, log
 
 
 # ---------------------------------------------------------------------------
+# 单文件解析（公开 API — 供 parse.py 自身 和 batch.py 复用）
+# ---------------------------------------------------------------------------
+
+def parse_single_file(
+    client,
+    file_data: bytes,
+    filename: str,
+    *,
+    config,
+    output_dir: Path,
+    flat: bool = False,
+    timeout: int = 1800,
+    poll_interval: int = 5,
+    logger,
+    stem: str | None = None,
+) -> dict | None:
+    """解析单个文件：上传 → 轮询 → 下载 → 保存。
+
+    此函数不处理文件读取和客户端初始化，由调用者准备好后传入。
+    适用于单文件和批量两种场景。
+
+    Args:
+        client: XParseClient 实例（可由调用者复用以减少开销）
+        file_data: 文件原始字节
+        filename: 原始文件名（用于日志显示和输出 stem 推导）
+        config: SDK ParseConfig 实例
+        output_dir: 输出根目录
+        flat: ``True`` 时平面输出到 *output_dir* 下；
+              ``False`` 时输出到 ``output_dir/{stem}/`` 子目录
+        timeout: 异步等待超时秒数
+        poll_interval: 轮询间隔秒数
+        logger: Python Logger 实例
+        stem: 可选，显式指定输出 stem。批量模式下由调度方做冲突去重后
+              传入；为 ``None`` 时（单文件模式）从 ``filename`` 推导。
+
+    Returns:
+        成功时返回包含解析元信息的字典，字段为 ``filename``, ``stem``,
+        ``md_path``, ``json_path``, ``raw``, ``markdown``, ``elapsed``。
+
+        失败时返回 ``None``（具体错误已通过 logger 输出）。
+    """
+    stem = stem or validate_output_stem(filename)
+    t_start = time.monotonic()
+
+    # ---- 异步解析 ----------------------------------------------------
+    job_id = _create_job(client, file_data, filename, config, logger)
+    if job_id is None:
+        return None
+
+    status = _wait_for_job(client, job_id, timeout, poll_interval, logger)
+    if status is None:
+        return None
+
+    try:
+        raw = _download_result(status.result_url, logger)
+    except RuntimeError as e:
+        logger.error("下载结果失败: %s", e)
+        return None
+
+    if not _validate_response(raw, logger):
+        return None
+
+    markdown = raw.get("markdown", "")
+    if not markdown:
+        logger.warning("API 未返回 markdown 字段，将输出空 Markdown 文件")
+
+    # ---- 输出路径 ----------------------------------------------------
+    save_dir = output_dir if flat else output_dir / stem
+    md_path, json_path = _save_output(save_dir, stem, markdown, raw, logger)
+
+    elapsed = time.monotonic() - t_start
+    return {
+        "filename": filename,
+        "stem": stem,
+        "md_path": md_path,
+        "json_path": json_path,
+        "raw": raw,
+        "markdown": markdown,
+        "elapsed": elapsed,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
 
 def run(args: argparse.Namespace) -> int:
     """主流程，返回 0 成功 / 1 失败."""
     logger = setup_logger(args.verbose)
+    load_env()
 
     # ---- 初始化客户端 ------------------------------------------------
     try:
@@ -386,35 +534,27 @@ def run(args: argparse.Namespace) -> int:
         logger.error("读取输入时发生未预期错误: %s", e)
         return 1
 
-    stem = validate_output_stem(filename)
     config = build_config(args.password, args.parse_mode, args.engine, args.page_range)
+    output_dir = Path(args.output).expanduser().resolve()
 
     if args.verbose:
         logger.debug("配置: %s", config.model_dump_json(indent=2))
 
-    # ---- 异步解析 ----------------------------------------------------
-    job_id = _create_job(client, file_data, filename, config, logger)
-    if job_id is None:
+    # ---- 单文件解析（flat=True 保持原有输出行为）----------------------
+    result = parse_single_file(
+        client, file_data, filename,
+        config=config,
+        output_dir=output_dir,
+        flat=True,
+        timeout=args.timeout,
+        poll_interval=args.poll_interval,
+        logger=logger,
+    )
+
+    if result is None:
         return 1
 
-    status = _wait_for_job(client, job_id, args.timeout, args.poll_interval, logger)
-    if status is None:
-        return 1
-
-    raw = _download_result(status.result_url, logger)
-
-    # ---- 校验 & 保存 ------------------------------------------------
-    if not _validate_response(raw, logger):
-        return 1
-
-    markdown = raw.get("markdown", "")
-    if not markdown:
-        logger.warning("API 未返回 markdown 字段，将输出空 Markdown 文件")
-
-    output_dir = Path(args.output).expanduser().resolve()
-    md_path, json_path = _save_output(output_dir, stem, markdown, raw, logger)
-
-    _print_summary(raw, filename, md_path, json_path, logger)
+    _print_summary(result["raw"], filename, result["md_path"], result["json_path"], logger)
     return 0
 
 

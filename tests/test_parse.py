@@ -12,6 +12,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.parse import (
+    _is_transient_api,
+    _is_transient_http,
     _validate_response,
     build_config,
     build_parser,
@@ -19,6 +21,58 @@ from scripts.parse import (
     _save_output,
 )
 from scripts.utils import setup_logger
+
+
+# ======================================================================
+# 可重试错误判定
+# ======================================================================
+
+class TestTransientPredicates:
+    """测试 _is_transient_http / _is_transient_api（决定哪些错误值得重试）。"""
+
+    def test_http_request_error_is_transient(self):
+        import httpx
+        assert _is_transient_http(httpx.ConnectError("net down")) is True
+
+    def test_http_429_is_transient(self):
+        import httpx
+        req = httpx.Request("GET", "http://x")
+        resp = httpx.Response(429, request=req)
+        assert _is_transient_http(httpx.HTTPStatusError("429", request=req, response=resp)) is True
+
+    def test_http_503_is_transient(self):
+        import httpx
+        req = httpx.Request("GET", "http://x")
+        resp = httpx.Response(503, request=req)
+        assert _is_transient_http(httpx.HTTPStatusError("503", request=req, response=resp)) is True
+
+    def test_http_404_not_transient(self):
+        import httpx
+        req = httpx.Request("GET", "http://x")
+        resp = httpx.Response(404, request=req)
+        assert _is_transient_http(httpx.HTTPStatusError("404", request=req, response=resp)) is False
+
+    def test_http_403_not_transient(self):
+        import httpx
+        req = httpx.Request("GET", "http://x")
+        resp = httpx.Response(403, request=req)
+        assert _is_transient_http(httpx.HTTPStatusError("403", request=req, response=resp)) is False
+
+    def test_api_429_transient(self):
+        from xparse_client.exceptions import RateLimitError
+        assert _is_transient_api(RateLimitError("rate", status_code=429)) is True
+
+    def test_api_500_transient(self):
+        from xparse_client.exceptions import ServerError
+        assert _is_transient_api(ServerError("boom", status_code=500)) is True
+
+    def test_api_404_not_transient(self):
+        from xparse_client.exceptions import NotFoundError
+        assert _is_transient_api(NotFoundError("gone", status_code=404)) is False
+
+    def test_api_no_status_transient(self):
+        from xparse_client.exceptions import APIError
+        assert _is_transient_api(APIError("net?", status_code=None)) is True
 
 
 # ======================================================================
